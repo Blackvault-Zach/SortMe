@@ -1,0 +1,10 @@
+{
+  "id": "sortme",
+  "version": "0.0.1",
+  "apiVersion": 3,
+  "gameVersion": ">=0.30.0 <0.31.0",
+  "assemblies": [
+    "SortMe.dll"
+  ],
+  "entry": "SortMe.SortMeMod"
+}

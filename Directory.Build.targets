@@ -1,0 +1,16 @@
+<Project>
+
+  <!-- After a build, copy a mod's DLL and manifest to Kenshi's mods folder (the game must be closed). -->
+  <PropertyGroup>
+    <KenshiDir Condition="'$(KenshiDir)' == ''">$(KENSHI_PATH)</KenshiDir>
+    <KenshiDir Condition="'$(KenshiDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Kenshi</KenshiDir>
+    <KenshiModsDir>$([MSBuild]::EnsureTrailingSlash('$(KenshiDir)'))mods\</KenshiModsDir>
+  </PropertyGroup>
+
+  <Target Name="DeployMod" AfterTargets="Build" Condition="Exists('$(MSBuildProjectDirectory)/meitou.json') And Exists('$(KenshiModsDir)')">
+    <MakeDir Directories="$(KenshiModsDir)$(AssemblyName)" />
+    <Copy SourceFiles="$(OutDir)$(AssemblyName).dll;$(OutDir)meitou.json;$(OutDir)$(AssemblyName).mod" DestinationFolder="$(KenshiModsDir)$(AssemblyName)" />
+    <Message Importance="high" Text="Deployed $(AssemblyName) to $(KenshiModsDir)$(AssemblyName)" />
+  </Target>
+
+</Project>

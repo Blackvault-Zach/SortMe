@@ -1,0 +1,23 @@
+<Project TreatAsLocalProperty="AssemblyVersion">
+
+  <!-- Shared by every mod under Mod Projects. Mods compile against the Meitou.References NuGet package (no engine source). -->
+  <PropertyGroup>
+    <!-- The Meitou release the mods are built for: the package version. Keep meitou.json "gameVersion" in step. -->
+    <MeitouVersion>0.30.0</MeitouVersion>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- A mod's version lives only in its meitou.json. -->
+  <PropertyGroup Condition="Exists('$(MSBuildProjectDirectory)/meitou.json')">
+    <ModManifestText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/meitou.json'))</ModManifestText>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($(ModManifestText), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</Version>
+    <AssemblyVersion>$([System.Text.RegularExpressions.Regex]::Match($(Version), '^\d+\.\d+\.\d+').Value).0</AssemblyVersion>
+  </PropertyGroup>
+
+</Project>

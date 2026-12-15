@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SortMe!: sorts the trader window into sections by type and grade. Compiled against the Meitou.References package, never copied. -->
+
+  <PropertyGroup>
+    <AssemblyName>SortMe</AssemblyName>
+    <RootNamespace>SortMe</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Meitou.References" Version="$(MeitouVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="meitou.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="SortMe.mod" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="no-entry.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The shared deploy step copies only the DLL and manifest; the NO sign image goes along. -->
+  <Target Name="DeploySortMeImage" AfterTargets="DeployMod" Condition="Exists('$(KenshiModsDir)')">
+    <Copy SourceFiles="$(OutDir)no-entry.png" DestinationFolder="$(KenshiModsDir)$(AssemblyName)" />
+  </Target>
+
+</Project>
