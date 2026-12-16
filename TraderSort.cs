@@ -19,7 +19,8 @@ static class TraderSort
     /// <summary>
     /// The patched methods.
     /// </summary>
-    const string Content = "Meitou.Game.Ui.TradeWindows:AddTraderContent", Geometry = "Meitou.Game.Ui.TradeWindows:BindTraderGeometry";
+    const string Content = "Meitou.Game.Ui.TradeWindows:AddTraderContent", Geometry = "Meitou.Game.Ui.TradeWindows:BindTraderGeometry",
+        Arrange = "Meitou.Game.Ui.TradeWindows:ArrangeTraderWindow";
 
     /// <summary>
     /// The scroll view's name in the trader layout.
@@ -61,6 +62,11 @@ static class TraderSort
         public int Stamp;
         public string Query = "";
         public int Columns, OriginalRows, Rows;
+
+        /// <summary>
+        /// The columns the game made the window (<see cref="Columns"/> may be more: the window is widened for the tabs), and the key of what the width was planned from.
+        /// </summary>
+        public int GameColumns, Wide;
         public readonly Dictionary<int, (int X, int Y)> Places = [];
         public readonly List<Head> Headers = [];
         public readonly Dictionary<int, int> Counts = [];
@@ -85,7 +91,7 @@ static class TraderSort
     /// <summary>
     /// One tab of the tab strip: its section, its text, the tab row it is on, and its first column and width in stock columns.
     /// </summary>
-    internal sealed record TabSpot(int Section, string Title, int Row, int Col, int Span, string Tip);
+    internal sealed record TabSpot(int Section, string Title, int Row, float Col, float Span, string Tip);
 
     /// <summary>
     /// The plan made for the stock last asked about.
@@ -257,6 +263,23 @@ static class TraderSort
     static float s_cellPx = 33f;
 
     /// <summary>
+    /// The screen's width, how much of the window is not the stock grid (its frame and bars), and whether the window can be widened here.
+    /// </summary>
+    static float s_screenW, s_chrome = 115f;
+
+    /// <summary>
+    /// How big the window's own pixels are against the 1440p, interface scale 1 the sizes here were made at (a stock cell is 33.3 px there): fixed
+    /// pixel sizes (a tab's letters, its count plate) are multiplied by this, so they follow the screen's height and the interface scale.
+    /// </summary>
+    internal static float UiK => Math.Clamp(s_cellPx / 33.33f, 0.4f, 3f);
+    static bool s_canWiden = true;
+
+    /// <summary>
+    /// What a plan's width depends on, so a plan made before these were known is made again.
+    /// </summary>
+    static int WideKey => HashCode.Combine((int)s_screenW, (int)s_chrome, s_canWiden);
+
+    /// <summary>
     /// Members read by reflection, found once.
     /// </summary>
     static FieldInfo? s_player;
@@ -340,14 +363,106 @@ static class TraderSort
                 return;
             }
 
-            context.Harmony.Patch(content, postfix: new HarmonyMethod(typeof(TraderSort), nameof(AfterContent)));
-            context.Harmony.Patch(geometry, postfix: new HarmonyMethod(typeof(TraderSort), nameof(AfterGeometry)));
+            var widen = new HarmonyMethod(typeof(TraderSort), nameof(Widen));
+            var unwiden = new HarmonyMethod(typeof(TraderSort), nameof(Unwiden));
+            context.Harmony.Patch(content, prefix: widen, postfix: new HarmonyMethod(typeof(TraderSort), nameof(AfterContent)), finalizer: unwiden);
+            context.Harmony.Patch(geometry, prefix: widen, postfix: new HarmonyMethod(typeof(TraderSort), nameof(AfterGeometry)), finalizer: unwiden);
+
+            // The Faithful layout grows from the stock's column count, so it is given the widened count while it lays the window out.
+            if (AccessTools.Method(Arrange) is { } arrange) context.Harmony.Patch(arrange, prefix: widen, finalizer: unwiden);
+            else context.Log("trader sort: the trader window's arrange code was not found; the Faithful window is not widened");
             context.Log("trader sort patched in");
         }
         catch (Exception e)
         {
             context.LogError("trader sort not patched: " + e);
         }
+    }
+
+    /// <summary>
+    /// The trade the game was given in place of the real one while it lays a Faithful window out (the real trade, to put back; the snapshot it is on).
+    /// </summary>
+    static (object Snapshot, object Original)? s_swapped;
+
+    /// <summary>
+    /// The widened copy made for a trade, kept while the trade and the width stay (the plan is cached by the trade it was made for).
+    /// </summary>
+    static (object Original, int Columns, object Copy)? s_copy;
+
+    /// <summary>
+    /// How many columns a trade's window should have, kept while nothing it depends on changes.
+    /// </summary>
+    static (object Trade, int Key, int Columns)? s_wanted;
+
+    /// <summary>
+    /// Before the window is laid out: in the Faithful look (whose layout grows from the stock's column count, so the money box and the rest keep
+    /// their own sizes) the snapshot's trade is swapped for a copy with the widened count; <see cref="Unwiden"/> puts the real one back.
+    /// </summary>
+    static void Widen(object __instance)
+    {
+        s_swapped = null;
+        try
+        {
+            s_player ??= __instance.GetType().GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                .FirstOrDefault(f => f.Name is "player" or "<player>P" || f.FieldType.Name == "PlayerInterface");
+            object? player = s_player?.GetValue(__instance);
+            if (player is null || Member(player, "UiMode")?.ToString() != "Faithful" || !SortSettings.Current.Sort) return;
+
+            object? snapshot = Member(Member(player, "Session"), "CurrentSnapshot");
+            object? trade = Member(snapshot, "Trade");
+            if (snapshot is null || trade is null) return;
+
+            if (Member(player, "Width") is { } sw) s_screenW = Convert.ToSingle(sw);
+            s_stockWidth ??= trade.GetType().GetProperty("StockWidth");
+            int game = Read<int>(s_stockWidth, trade), want = WantedColumns(trade);
+            if (want <= game || s_stockWidth?.GetSetMethod(true) is not { } set) return;
+
+            if (s_copy is not { } c || !ReferenceEquals(c.Original, trade) || c.Columns != want)
+            {
+                object copy = typeof(object).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(trade, null)!;
+                set.Invoke(copy, [want]);
+                s_copy = c = (trade, want, copy);
+            }
+
+            snapshot.GetType().GetProperty("Trade")!.GetSetMethod(true)!.Invoke(snapshot, [c.Copy]);
+            s_swapped = (snapshot, trade);
+        }
+        catch (Exception e)
+        {
+            Fail("widen", e);
+        }
+    }
+
+    /// <summary>
+    /// After the window is laid out (or the layout threw): the real trade goes back on the snapshot.
+    /// </summary>
+    static void Unwiden()
+    {
+        if (s_swapped is not { } s) return;
+
+        s_swapped = null;
+        try
+        {
+            s.Snapshot.GetType().GetProperty("Trade")!.GetSetMethod(true)!.Invoke(s.Snapshot, [s.Original]);
+        }
+        catch (Exception e)
+        {
+            Fail("unwiden", e);
+        }
+    }
+
+    /// <summary>
+    /// The columns the window of <paramref name="trade"/> should have for its tabs to fit two rows (never past the screen), at least the game's own.
+    /// </summary>
+    static int WantedColumns(object trade)
+    {
+        var settings = SortSettings.Current;
+        int key = HashCode.Combine(settings.Stamp, Query, s_state, WideKey, (int)(s_cellPx * 10));
+        if (s_wanted is { } w && ReferenceEquals(w.Trade, trade) && w.Key == key) return w.Columns;
+
+        int columns = Build(trade, settings, true).Columns;
+        s_wanted = (trade, key, columns);
+        return columns;
     }
 
     /// <summary>
@@ -366,17 +481,39 @@ static class TraderSort
             var w = type.GetField("Item1")!;
             var h = type.GetField("Item2")!;
             float width = Convert.ToSingle(w.GetValue(size)), original = Convert.ToSingle(h.GetValue(size));
-            if (width > 0 && original > 0) s_ratio = original / plan.OriginalRows / (width / plan.Columns);
-            if (width > 0 && Math.Abs(width / plan.Columns - s_cellPx) > 0.5f)
+            int game = plan.GameColumns;
+            if (width > 0 && original > 0) s_ratio = original / plan.OriginalRows / (width / game);
+            if (width > 0 && s_reported.Add($"canvas {width:0}"))
+                s_context?.Log($"trader sort: canvas {width:0} x {original:0}, {game} columns of {width / game:0.#} px, {plan.OriginalRows} rows");
+
+            var positions = Member(b, "Positions") as IDictionary;
+            var local = Member(b, "LocalPositions") as IDictionary;
+            bool canWiden = positions is not null && local is not null && positions.Contains("Root") && local.Contains(ScrollView);
+            float chrome = positions is not null && positions.Contains("Root") && width > 0 ? Rect(positions["Root"]!, "Width") - width : s_chrome;
+            if (canWiden != s_canWiden || width > 0 && Math.Abs(width / game - s_cellPx) > 0.5f || Math.Abs(chrome - s_chrome) > 1f)
             {
-                // Now the real column width is known: plan again with it.
-                s_cellPx = width / plan.Columns;
+                // Now the real column width and the window's frame are known (or the window cannot be widened): plan again with them.
+                if (width > 0) s_cellPx = width / game;
+                s_canWiden = canWiden;
+                s_chrome = chrome;
+                s_plan = null;
                 if (PlanFor(__instance) is not { } again) return;
 
                 plan = again;
             }
+
+            float dx = (plan.Columns - game) * (width / game);
+            if (dx > 0 && canWiden && positions is not null && local is not null)
+            {
+                positions["Root"] = Wider(positions["Root"]!, dx, 0);
+                local[ScrollView] = Wider(local[ScrollView]!, dx, 0);
+                if (local.Contains("ArrangeButton")) local["ArrangeButton"] = Wider(local["ArrangeButton"]!, 0, dx);
+                s_context?.Log($"trader sort: window widened from {game} to {plan.Columns} columns for {plan.TabRows} tab rows");
+            }
+            else dx = 0;
+
             float height = original / plan.OriginalRows * plan.Rows;
-            canvas[ScrollView] = Activator.CreateInstance(type, Convert.ChangeType(w.GetValue(size), w.FieldType),
+            canvas[ScrollView] = Activator.CreateInstance(type, Convert.ChangeType(width + dx, w.FieldType),
                 Convert.ChangeType(height, h.FieldType));
             s_applied = plan;
         }
@@ -385,6 +522,17 @@ static class TraderSort
             Fail("canvas", e);
         }
     }
+
+    /// <summary>
+    /// A rectangle's X, Y, Width or Height by name (the game's own rectangle type, read without referencing it).
+    /// </summary>
+    static float Rect(object rect, string name) => Convert.ToSingle(rect.GetType().GetProperty(name)!.GetValue(rect));
+
+    /// <summary>
+    /// A copy of the rectangle <paramref name="rect"/> that is <paramref name="wider"/> wider and <paramref name="right"/> further right.
+    /// </summary>
+    static object Wider(object rect, float wider, float right) =>
+        Activator.CreateInstance(rect.GetType(), Rect(rect, "X") + right, Rect(rect, "Y"), Rect(rect, "Width") + wider, Rect(rect, "Height"))!;
 
     /// <summary>
     /// After <c>AddTraderContent(controls)</c>: the stock's cells moved to their sorted places, and a header over each section.
@@ -416,7 +564,10 @@ static class TraderSort
 
             var slot = controls[slotAt];
             var area = slot.Bounds;
-            float cellW = area.Width / plan.Columns, oldH = area.Height / plan.OriginalRows;
+            // The grid control is as wide as the game's own columns; a widened window has more columns than it, so the room for them is `wide`.
+            float cellW = area.Width / plan.GameColumns, oldH = area.Height / plan.OriginalRows;
+            var wide = area with { Width = plan.Columns * cellW };
+            if (wide.Width > area.Width) controls[slotAt] = slot with { Bounds = wide };
             float cellH = ReferenceEquals(s_applied, plan) ? cellW * s_ratio : oldH;
 
             foreach (var item in Items(plan.Trade))
@@ -464,7 +615,7 @@ static class TraderSort
                 }
             }
 
-            if (plan.Strip) CurrentOverlay = new Overlay(area, cellH, slot.Clip ?? area, plan.Columns, plan.BandRows, plan.TabRows, plan.Active, plan.Tabs);
+            if (plan.Strip) CurrentOverlay = new Overlay(wide, cellH, slot.Clip ?? wide, plan.Columns, plan.BandRows, plan.TabRows, plan.Active, plan.Tabs);
             for (int i = 0; i < plan.Headers.Count; i++)
             {
                 var head = plan.Headers[i];
@@ -472,7 +623,7 @@ static class TraderSort
                 bool inline = head.Cols > 0;
                 var bar = inline
                     ? new UiRect(area.X, area.Y + row * cellH, head.Cols * cellW, head.Rows * cellH)
-                    : new UiRect(area.X, area.Y + row * cellH, area.Width, cellH);
+                    : new UiRect(area.X, area.Y + row * cellH, wide.Width, cellH);
                 var none = new Dictionary<string, string>();
                 var cream = new Vector4(1f, 0.97f, 0.88f, 1);
 
@@ -493,7 +644,7 @@ static class TraderSort
                 {
                     // Where a model starts: a tan rule across the whole row and a divider between its name and its items.
                     var rule = new Vector4(0.62f, 0.56f, 0.47f, 0.8f);
-                    controls.Add(new($"rr-sort-mrule-{i}", "Widget", new(area.X, bar.Y, area.Width, 2f), "", "", "", true, none, rule, Pickable: false, Clip: slot.Clip));
+                    controls.Add(new($"rr-sort-mrule-{i}", "Widget", new(area.X, bar.Y, wide.Width, 2f), "", "", "", true, none, rule, Pickable: false, Clip: slot.Clip));
                     controls.Add(new($"rr-sort-mdiv-{i}", "Widget", new(bar.X + bar.Width - 3f, bar.Y, 3f, bar.Height), "", "", "", true, none, rule, Pickable: false, Clip: slot.Clip));
                 }
 
@@ -538,9 +689,11 @@ static class TraderSort
             return null;
         }
 
-        if (s_plan is { } p && ReferenceEquals(p.Trade, trade) && p.Stamp == settings.Stamp && p.Query == Query && p.State == s_state && Math.Abs(p.CellPx - s_cellPx) < 0.01f) return p;
+        if (Member(player, "Width") is { } sw) s_screenW = Convert.ToSingle(sw);
 
-        s_plan = Build(trade, settings);
+        if (s_plan is { } p && ReferenceEquals(p.Trade, trade) && p.Wide == WideKey && p.Stamp == settings.Stamp && p.Query == Query && p.State == s_state && Math.Abs(p.CellPx - s_cellPx) < 0.01f) return p;
+
+        s_plan = Build(trade, settings, s_canWiden);
         if (s_reported.Add("plan"))
             s_context?.Log($"trader sort: planned {s_plan.Places.Count} items in {s_plan.Headers.Count} sections, {s_plan.Columns} columns, {s_plan.OriginalRows} -> {s_plan.Rows} rows");
 
@@ -623,7 +776,7 @@ static class TraderSort
     /// <summary>
     /// Sorts the stock into sections and packs each into rows below its header.
     /// </summary>
-    static Plan Build(object trade, SortSettings settings)
+    static Plan Build(object trade, SortSettings settings, bool allowWide)
     {
         s_stockWidth ??= trade.GetType().GetProperty("StockWidth");
         s_stockHeight ??= trade.GetType().GetProperty("StockHeight");
@@ -635,9 +788,11 @@ static class TraderSort
             State = s_state,
             CellPx = s_cellPx,
             Columns = Math.Max(1, Read<int>(s_stockWidth, trade)),
+            Wide = WideKey,
             OriginalRows = Math.Max(1, Read<int>(s_stockHeight, trade)),
         };
 
+        plan.GameColumns = plan.Columns;
         var items = Filtered(Items(trade), settings);
         var groups = new SortedDictionary<int, List<(object Item, Kind Kind)>>();
         foreach (var item in items)
@@ -660,26 +815,32 @@ static class TraderSort
         {
             // The tab strip takes the first rows: each tab is as many stock columns wide as its text needs, and the tabs wrap onto more rows.
             plan.Active = sections.Any(g => g.Key == s_active) ? s_active : sections[0].Key;
-            int col = 0, tabRow = 0, first = 0;
-            foreach (var (section, list) in sections)
+            // Two rows of tabs: the window is widened (never past the screen) until they fit; only when they would still take three rows at the widest
+            // it can be do the tabs get narrower.
+            int maxColumns = allowWide && s_screenW > 0
+                ? Math.Max(plan.GameColumns, (int)Math.Floor((s_screenW * 0.95f - s_chrome) / Math.Max(1f, s_cellPx)))
+                : plan.GameColumns;
+            int tabRows = 0;
+            bool fits = false;
+            for (int columns = plan.GameColumns; columns <= maxColumns && !fits; columns++)
             {
-                string title = $"{TabName(section)} {list.Count}";
-                int span = Math.Clamp((int)Math.Ceiling((title.Length * 12f + 44f) / s_cellPx), 2, plan.Columns);
-                if (col + span > plan.Columns)
-                {
-                    Justify(plan, first, plan.Tabs.Count);
-                    first = plan.Tabs.Count;
-                    tabRow++;
-                    col = 0;
-                }
-
-                plan.Tabs.Add(new TabSpot(section, title, tabRow, col, span, SectionName(section)));
-                col += span;
+                plan.Columns = columns;
+                tabRows = LayoutTabs(plan, sections, 12f);
+                fits = tabRows <= 2;
             }
 
-            Justify(plan, first, plan.Tabs.Count);
-            plan.TabRows = tabRow + 1;
-            plan.BandRows = Math.Max(1, (int)Math.Ceiling(plan.TabRows * 30f / Math.Max(1f, s_cellPx * s_ratio)));
+            if (!fits)
+            {
+                plan.Columns = maxColumns;
+                foreach (float perChar in new[] { 12f, 11f, 10f, 9f, 8.5f, 8f })
+                {
+                    tabRows = LayoutTabs(plan, sections, perChar);
+                    if (tabRows <= 2) break;
+                }
+            }
+
+            plan.TabRows = tabRows;
+            plan.BandRows = Math.Max(1, (int)Math.Ceiling(plan.TabRows * 30f * UiK / Math.Max(1f, s_cellPx * s_ratio)));
             next = plan.BandRows;
         }
 
@@ -735,7 +896,7 @@ static class TraderSort
                 if (named.Count > 0)
                 {
                     int longest = named.Max(e => (s_name?.GetValue(e.Item) as string ?? "").Length), widest = named.Max(e => Math.Max(1, Read<int>(s_w, e.Item)));
-                    int want = Math.Clamp((int)Math.Ceiling((longest * 11f + 16f) / s_cellPx), 2, 10);
+                    int want = Math.Clamp((int)Math.Ceiling((longest * 11f + 16f) * UiK / s_cellPx), 2, 10);
                     if (plan.Columns - want >= widest) labelCols = want;
                 }
             }
@@ -813,14 +974,48 @@ static class TraderSort
         int count = to - from;
         if (count <= 0) return;
 
-        int extra = plan.Columns - plan.Tabs.Skip(from).Take(count).Sum(t => t.Span), col = 0;
+        // Each tab keeps the width its own text needs, and the room left in the row is shared out in proportion to it, so the tabs fill the row.
+        float need = plan.Tabs.Skip(from).Take(count).Sum(t => t.Span), scale = plan.Columns / need, col = 0;
         for (int i = 0; i < count; i++)
         {
             var t = plan.Tabs[from + i];
-            int span = t.Span + extra / count + (i < extra % count ? 1 : 0);
+            float span = t.Span * scale;
             plan.Tabs[from + i] = t with { Col = col, Span = span };
             col += span;
         }
+    }
+
+    /// <summary>
+    /// Lays the tabs of <paramref name="sections"/> out in <paramref name="plan"/>'s columns, each as wide as its text needs at <paramref name="perChar"/>
+    /// pixels a letter, wrapping onto more rows; the number of rows.
+    /// </summary>
+    static int LayoutTabs(Plan plan, List<KeyValuePair<int, List<(object Item, Kind Kind)>>> sections, float perChar)
+    {
+        plan.Tabs.Clear();
+        float col = 0;
+        int tabRow = 0, first = 0;
+        foreach (var (section, list) in sections)
+        {
+            string title = $"{TabName(section)} {list.Count}";
+            // The caption is centred over the whole tab and the count plate sits at its right end, so the tab needs the letters plus a plate's room on
+            // both sides (see Counter in SearchUi: a plate is 9 px a digit and 16 over).
+            int space = title.LastIndexOf(' ');
+            int letters = space > 0 ? space : title.Length, digits = space > 0 ? title.Length - space - 1 : 0;
+            float k = UiK, span = Math.Clamp((letters * perChar * k + 2 * (digits * 9 + 24) * k + 8f * k) / s_cellPx, 2f, plan.Columns);
+            if (col + span > plan.Columns)
+            {
+                Justify(plan, first, plan.Tabs.Count);
+                first = plan.Tabs.Count;
+                tabRow++;
+                col = 0;
+            }
+
+            plan.Tabs.Add(new TabSpot(section, title, tabRow, col, span, SectionName(section)));
+            col += span;
+        }
+
+        Justify(plan, first, plan.Tabs.Count);
+        return tabRow + 1;
     }
 
     /// <summary>

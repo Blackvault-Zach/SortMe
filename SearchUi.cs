@@ -22,6 +22,11 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     bool _open, _logged;
 
     /// <summary>
+    /// Whether the interface is drawn in the Meitou look (the options' rows take the Meitou toggle look) or the Faithful one, as of the last frame.
+    /// </summary>
+    bool _meitou;
+
+    /// <summary>
     /// Registered styles.
     /// </summary>
     string _faceRim = "", _faceFill = "", _frame = "", _fill = "", _field = "", _ink = "", _hint = "", _bar = "", _title = "", _button = "", _on = "", _off = "", _dead = "", _wash = "", _rim = "", _count = "", _countFrame = "", _rowRaised = "", _rowLit = "", _ver = "", _no = "", _rowOnHover = "", _rowLitHover = "", _rowDeadHover = "", _hiOn = "", _hiOff = "", _dotDark = "", _rowDead = "", _noBox = "", _noBar = "",
@@ -85,7 +90,7 @@ public sealed class SearchUi(ModContext context) : IUiExtension
         _hint = registration.RegisterStyle("search-hint", new UiStyle { Text = new Vector4(0.70f, 0.67f, 0.62f, 0.9f), TextScale = 1.1f });
         _bar = registration.RegisterStyle("cfg-bar", new UiStyle { Background = new Vector4(0.62f, 0.56f, 0.47f, 1) });
         _title = registration.RegisterStyle("cfg-title", new UiStyle { TextScale = 1.2f, TextAlign = "Center VCenter" });
-        _button = registration.RegisterStyle("cfg-button", new UiStyle { TextAlign = "Center VCenter", TextScale = 1f });
+        _button = registration.RegisterStyle("cfg-button", new UiStyle { Text = new Vector4(0.90f, 0.87f, 0.80f, 1f), TextAlign = "Center VCenter", TextScale = 1f });
         _on = registration.RegisterStyle("cfg-on", new UiStyle { Background = new Vector4(0.82f, 0.70f, 0.40f, 1) });
         _off = registration.RegisterStyle("cfg-off", new UiStyle { Background = new Vector4(0.45f, 0.40f, 0.33f, 1) });
         _dead = registration.RegisterStyle("cfg-dead", new UiStyle { Background = new Vector4(0.24f, 0.215f, 0.185f, 1) });
@@ -168,27 +173,21 @@ public sealed class SearchUi(ModContext context) : IUiExtension
         // The base ARRANGE button is not needed while the sort is on (the search box sits where it is).
         registration.AddScreenOverrides("trader", "ArrangeButton", _ => SortSettings.Current.Sort ? new UiWidgetOverride { Visible = false } : null);
         registration.AddScreenControls("trader", "Content", UiAnchorPlacement.Inside, screen => Search(screen, typed));
-        // A dark plate with light text, so the label reads on the base tan title bar and on a dark skin's bar alike.
-        registration.AddScreenControls("trader", "Root@Caption#4", UiAnchorPlacement.Inside, _ =>
+        // The version, as plain text centred up and down in the title bar (a label as tall as the bar, its text centred in it).
+        registration.AddScreenControls("trader", "Root@Caption#4", UiAnchorPlacement.Inside, _ => new UiNode("sm-version-text", UiNodeKind.Label)
         {
-            var plate = new UiNode("sm-version", UiNodeKind.Panel)
-            {
-                Placement = new UiPlacement(128, 22, Right: 62, Top: 8),
-                Style = _countFrame,
-                Pickable = false,
-            };
-            plate.Children.Add(new UiNode("sm-version-text", UiNodeKind.Label)
-            {
-                Placement = UiPlacement.Fill,
-                Style = _ver,
-                Text = "SortMe! v" + Version,
-                Pickable = false,
-            });
-            return plate;
+            Placement = new UiPlacement(128, UiLength.Fill, Right: 62, Top: 0),
+            Style = _ver,
+            Text = "SortMe! v" + Version,
+            Pickable = false,
         });
-        registration.AddScreenControls("trader", "Content", UiAnchorPlacement.Inside, _ => Button(open));
+        registration.AddScreenControls("trader", "Content", UiAnchorPlacement.Inside, screen => Button(open, screen, Scale(screen)));
         registration.AddScreenControls("trader", "Content", UiAnchorPlacement.Inside, screen => Tabs(screen, tab));
-        registration.AddScreenControls("trader", "Content", UiAnchorPlacement.Inside, _ => _open ? Window(toggle, levels, close) : null);
+        registration.AddScreenControls("trader", "Content", UiAnchorPlacement.Inside, screen =>
+        {
+            _meitou = screen.Frame.Mode != UiMode.Faithful;
+            return _open ? Window(toggle, levels, close, Scale(screen)) : null;
+        });
     }
 
     /// <summary>
@@ -210,7 +209,7 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     /// Our own face for a button (the forged one can be see-through on a skin): a dark fill in a thin rusty frame, with the caption over it. The button
     /// itself carries no text, so nothing draws over the face.
     /// </summary>
-    void Face(UiNode button, string id, string text, string? fill = null)
+    void Face(UiNode button, string id, string text, string? fill = null, bool caption = true, bool paper = false)
     {
         button.Children.Add(new UiNode(id + "-face-rim", UiNodeKind.Panel) { Placement = UiPlacement.Fill, Style = _faceRim, Pickable = false });
         button.Children.Add(new UiNode(id + "-face", UiNodeKind.Panel)
@@ -219,15 +218,22 @@ public sealed class SearchUi(ModContext context) : IUiExtension
             Style = fill ?? _faceFill,
             Pickable = false,
         });
+        if (!caption) return;
         button.Children.Add(new UiNode(id + "-caption", UiNodeKind.Label)
         {
             Placement = UiPlacement.Fill,
             Style = _button,
             Text = text.ToUpperInvariant(),
-            TextColour = new Vector4(0.90f, 0.87f, 0.80f, 1f),
+            TextColour = paper && _meitou ? PaperSafeInk : new Vector4(0.90f, 0.87f, 0.80f, 1f),
             Pickable = false,
         });
     }
+
+    /// <summary>
+    /// Light tan text for a label over the trader's parchment area. The Meitou window paints any label centred on parchment in dark paper ink, unless
+    /// the label's own colour is at or below 0.55 brightness (then it keeps it), so this sits just under that.
+    /// </summary>
+    static readonly Vector4 PaperSafeInk = new(0.60f, 0.54f, 0.42f, 1f);
 
     /// <summary>
     /// A flat button with our own face (see Face), so it shows on any skin; the face goes red when it is not available.
@@ -254,11 +260,12 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     UiNode Toggle(string id, UiPlacement at, float height, string caption, string action, string argument, string tooltip, bool on, bool dead, bool hover = false)
     {
         // A panel with its own fill and hover fill (a button node draws the forged look and ignores both). It clicks on release, like the tabs do.
+        var fill = _meitou ? (dead ? _rowDeadHover : on ? _rowLitHover : _rowOnHover) : dead ? _rowDead : _faceFill;
         var row = tooltip.Length > 0
             ? new UiNode(id, UiNodeKind.Panel)
             {
                 Placement = at,
-                Style = dead ? _rowDead : _faceFill,
+                Style = fill,
                 Action = action,
                 Argument = argument,
                 Tooltip = tooltip,
@@ -268,12 +275,44 @@ public sealed class SearchUi(ModContext context) : IUiExtension
             : new UiNode(id, UiNodeKind.Panel)
             {
                 Placement = at,
-                Style = dead ? _rowDead : _faceFill,
+                Style = fill,
                 Action = action,
                 Argument = argument,
                 Pointer = UiPointerEvents.Release | UiPointerEvents.Hover,
                 Enabled = true,
             };
+        if (_meitou)
+        {
+            // The Meitou look: a raised key (light rule on top, dark one under it), a gold edge at the left and a gold slot at the right when on.
+            row.Children.Add(new UiNode(id + "-m-top", UiNodeKind.Panel) { Placement = new UiPlacement(UiLength.Fill, 2, Top: 0), Style = on ? _hiOn : _hiOff, Pickable = false });
+            row.Children.Add(new UiNode(id + "-m-bottom", UiNodeKind.Panel) { Placement = new UiPlacement(UiLength.Fill, 3, Top: new UiLength(-3, 1)), Style = _dotDark, Pickable = false });
+            if (dead)
+            {
+                const float sign = 14;
+                float iconTop = (height - sign) / 2;
+                row.Children.Add(new UiNode(id + "-no", UiNodeKind.Panel) { Placement = new UiPlacement(sign, sign, Left: 10, Top: iconTop), Style = _noBox, Pickable = false });
+                row.Children.Add(new UiNode(id + "-nobar", UiNodeKind.Panel) { Placement = new UiPlacement(sign - 6, 2, Left: 14, Top: iconTop + 6), Style = _noBar, Pickable = false });
+            }
+            else
+            {
+                if (on) row.Children.Add(new UiNode(id + "-m-edge", UiNodeKind.Panel) { Placement = new UiPlacement(6, UiLength.Fill, Left: 0), Style = _bead, Pickable = false });
+                float slotTop = (height - 12) / 2;
+                row.Children.Add(new UiNode(id + "-m-slot", UiNodeKind.Panel) { Placement = new UiPlacement(30, 12, Left: new UiLength(-44, 1), Top: slotTop), Style = on ? _bead : _dotRimDead, Pickable = false });
+                if (!on) row.Children.Add(new UiNode(id + "-m-slot-in", UiNodeKind.Panel) { Placement = new UiPlacement(26, 8, Left: new UiLength(-42, 1), Top: slotTop + 2), Style = _countFrame, Pickable = false });
+            }
+
+            if (hover) row.Children.Add(new UiNode(id + "-glow", UiNodeKind.Panel) { Placement = UiPlacement.Fill, Style = _wash, Pickable = false });
+            row.Children.Add(new UiNode(id + "-text", UiNodeKind.Label)
+            {
+                Placement = new UiPlacement(new UiLength(-70, 1), height, Left: dead ? 32 : 16, Top: 0),
+                Style = _left,
+                Text = caption.ToUpperInvariant(),
+                TextColour = dead ? new Vector4(1f, 0.90f, 0.86f, 1f) : new Vector4(0.98f, 0.95f, 0.88f, 1f),
+                Pickable = false,
+            });
+            return row;
+        }
+
         // Like the game's own toggle lists (HOLD, PASSIVE, RANGED): a dark row in a thin rusty frame, a dot at the left that is dark when off and light when
         // on, and the name dim when off and bright when on.
         var edge = dead ? _noBox : _faceRim;
@@ -319,7 +358,7 @@ public sealed class SearchUi(ModContext context) : IUiExtension
             context.Log($"search: box built on {screen.Screen}, anchor {screen.AnchorWidget} at {screen.Anchor}");
         }
 
-        var box = Framed("search-border", new UiPlacement(260, 32, Right: 44, Top: 8), 2, _field);
+        var box = Framed("search-border", new UiPlacement(Fit(screen, Scale(screen)).Search, 32 * Scale(screen), Right: 44 * Scale(screen), Top: 8 * Scale(screen)), 2, _field);
         box.Children[0].Children.Clear();
         if (TraderSort.Query.Length == 0)
         {
@@ -346,11 +385,30 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     /// <summary>
     /// The CONFIG button left of the search box.
     /// </summary>
-    UiNode Button(string open)
+    /// <summary>
+    /// How big the window's pixels are against the 1440p, interface scale 1 the placements below were made for (a stock cell's width over 33.3): a
+    /// smaller screen or interface scale shrinks the search box, button and options window by the same factor (not by the window's width, which
+    /// SortMe may widen).
+    /// </summary>
+    static float Scale(UiScreenContext screen) => screen.Frame.Viewport.Height > 0 ? Math.Min(TraderSort.UiK, 2f) : 1f;
+
+    /// <summary>
+    /// The sizes of the search box and the CONFIG button and where the button sits, from the window's scale and the money box's real rectangle: the
+    /// two controls shrink together when the room between the money box and the window's right edge is less than they need.
+    /// </summary>
+    (float Search, float Button, float ButtonRight) Fit(UiScreenContext screen, float k)
     {
+        float fit = 1;
+
+        return (260 * k * fit, 110 * k * fit, (44 + (260 + 12) * fit) * k);
+    }
+
+    UiNode Button(string open, UiScreenContext screen, float k)
+    {
+        var (_, buttonWidth, buttonRight) = Fit(screen, k);
         var button = new UiNode("cfg-open", UiNodeKind.Button)
         {
-            Placement = new UiPlacement(110, 32, Right: 316, Top: 8),
+            Placement = new UiPlacement(buttonWidth, 32 * k, Right: buttonRight, Top: 8 * k),
             Style = _button,
             Action = open,
             Tooltip = "SortMe! options.",
@@ -362,11 +420,11 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     /// <summary>
     /// The options window under the button: a toggle row per option, the headers stepper and CLOSE.
     /// </summary>
-    UiNode Window(string toggle, string levels, string close)
+    UiNode Window(string toggle, string levels, string close, float k)
     {
         const float row = 34, margin = 12;
         float height = margin * 2 + row * (s_options.Length + 3);
-        var window = Framed("cfg-window", new UiPlacement(380, height, Right: 44, Top: 46), 2, _fill);
+        var window = Framed("cfg-window", new UiPlacement(380, height, Right: 44 * k, Top: 46 * k), 2, _fill);
         // The title plate: a tan rim, a brown face, a dark seam inside the rim, a rivet at each end and the name between them.
         float titleH = row - 4, titleW = -margin * 2;
         window.Children.Add(new UiNode("cfg-title-rim", UiNodeKind.Panel)
@@ -540,6 +598,7 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     /// </summary>
     UiNode? Tabs(UiScreenContext screen, string tab)
     {
+        _meitou = screen.Frame.Mode != UiMode.Faithful;
         if (TraderSort.CurrentOverlay is not { } o || o.Tabs.Count == 0)
         {
             Stop();
@@ -570,9 +629,10 @@ public sealed class SearchUi(ModContext context) : IUiExtension
                 Pointer = UiPointerEvents.Release | UiPointerEvents.Drag,
                 Tooltip = t.Tip + ": click to open, drag to put it somewhere else.",
                 TextScale = 1f,
+                Enabled = true,
                 Opacity = _moved && _drag == t.Section ? 0.4f : 1f,
             };
-            Face(button, "sm-tab-" + id, TabName(t.Title));
+            Face(button, "sm-tab-" + id, TabName(t.Title), null, true, true);
             Counter(button, "sm-tab-" + id, t.Title, r.Height, r.Width);
             if (t.Section == o.Active) Pressed(button, "sm-tab-" + id);
 
@@ -599,8 +659,9 @@ public sealed class SearchUi(ModContext context) : IUiExtension
                 Style = _button,
                 Pickable = false,
                 Opacity = 0.85f,
+                Enabled = true,
             };
-            Face(ghost, "sm-tab-ghost", dragged.Title);
+            Face(ghost, "sm-tab-ghost", dragged.Title, null, true, true);
             group.Children.Add(ghost);
         }
 
@@ -623,18 +684,18 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     {
         int space = title.LastIndexOf(' ');
         string count = space > 0 ? title[(space + 1)..] : "";
-        float plate = count.Length * 9 + 16, edge = 2;
+        float k = TraderSort.UiK, plate = (count.Length * 9 + 16) * k, edge = 2, gap = 5 * k;
         if (count.Length == 0) return;
 
         var counter = new UiNode(id + "-count", UiNodeKind.Panel)
         {
-            Placement = new UiPlacement(plate, height - 10, Left: width - plate - 6, Top: 5),
+            Placement = new UiPlacement(plate, height - gap * 2, Left: width - plate - 6 * k, Top: gap),
             Style = _countFrame,
             Pickable = false,
         };
         var inner = new UiNode(id + "-count-fill", UiNodeKind.Panel)
         {
-            Placement = new UiPlacement(plate - edge * 2, height - 10 - edge * 2, Left: edge, Top: edge),
+            Placement = new UiPlacement(plate - edge * 2, height - gap * 2 - edge * 2, Left: edge, Top: edge),
             Style = _bar,
             Pickable = false,
         };
