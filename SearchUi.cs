@@ -45,7 +45,7 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     /// <summary>
     /// The version shown in the trader window (keep it the same as meitou.json).
     /// </summary>
-    const string Version = "0.0.2";
+    const string Version = "0.0.3";
 
     /// <inheritdoc />
     public string Id => "sortme";
