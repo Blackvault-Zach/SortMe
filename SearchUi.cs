@@ -684,7 +684,9 @@ public sealed class SearchUi(ModContext context) : IUiExtension
     {
         int space = title.LastIndexOf(' ');
         string count = space > 0 ? title[(space + 1)..] : "";
-        float k = TraderSort.UiK, plate = (count.Length * 9 + 16) * k, edge = 2, gap = 5 * k;
+        float k = TraderSort.UiK, plate = (count.Length * 9 + 16) * k;
+        // The digits are a fixed size, so on a short tab (1080p) the plate keeps its height: a smaller gap and rim, or the plate is shorter than the digits and cuts them off.
+        float gap = Math.Min(5 * k, height * 0.14f), edge = k < 1f ? 1 : 2;
         if (count.Length == 0) return;
 
         var counter = new UiNode(id + "-count", UiNodeKind.Panel)
@@ -699,15 +701,18 @@ public sealed class SearchUi(ModContext context) : IUiExtension
             Style = _bar,
             Pickable = false,
         };
-        inner.Children.Add(new UiNode(id + "-count-text", UiNodeKind.Label)
+        counter.Children.Add(inner);
+        button.Children.Add(counter);
+
+        // The digits are a label as tall as the whole tab, over the plate: the Meitou renderer sizes a label's text from its height, so one only as
+        // tall as the plate draws them small (and the plate's own panel would clip them).
+        button.Children.Add(new UiNode(id + "-count-text", UiNodeKind.Label)
         {
-            Placement = UiPlacement.Fill,
+            Placement = new UiPlacement(plate, height, Left: width - plate - 6 * k, Top: 0),
             Style = _count,
             Text = count,
             Pickable = false,
         });
-        counter.Children.Add(inner);
-        button.Children.Add(counter);
     }
 
     /// <summary>
