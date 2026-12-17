@@ -334,6 +334,10 @@ static class TraderSort
 
             if (s_kinds[r.StringId] is not Kind.Ammo && r.Name.Contains("blueprint", StringComparison.OrdinalIgnoreCase)) s_kinds[r.StringId] = Kind.Blueprint;
 
+            // Engineering Research carries the blueprint item function, but it is paid to the tech tree like a book.
+            if (s_kinds[r.StringId] is Kind.Blueprint && !r.Name.Contains("blueprint", StringComparison.OrdinalIgnoreCase)
+                && r.Name.Contains("research", StringComparison.OrdinalIgnoreCase)) s_kinds[r.StringId] = Kind.Research;
+
             // Books, research, AI cores and the like are what the tech tree is paid with, whatever the item function says.
             if (s_kinds[r.StringId] is Kind.Other or Kind.Production && s_research.Any(w => r.Name.Contains(w, StringComparison.OrdinalIgnoreCase)))
                 s_kinds[r.StringId] = Kind.Research;
@@ -569,6 +573,45 @@ static class TraderSort
             var wide = area with { Width = plan.Columns * cellW };
             if (wide.Width > area.Width) controls[slotAt] = slot with { Bounds = wide };
             float cellH = ReferenceEquals(s_applied, plan) ? cellW * s_ratio : oldH;
+
+            // Marks that other mods put on a cell (Item Markers and the like) have names of their own, so they are found by where they sit: a control whose
+            // centre is over a stock cell's old place and no bigger than the cell (a little more, for a glow) goes with that cell, or is dropped with it.
+            var cellAt = new Dictionary<(int, int), (object Item, int W, int H)>();
+            foreach (var item in Items(plan.Trade))
+            {
+                int ix = Read<int>(s_x, item), iy = Read<int>(s_y, item), iw = Math.Max(1, Read<int>(s_w, item)), ih = Math.Max(1, Read<int>(s_h, item));
+                for (int dx = 0; dx < iw; dx++)
+                    for (int dy = 0; dy < ih; dy++)
+                        cellAt[(ix + dx, iy + dy)] = (item, iw, ih);
+            }
+
+            var dropped = new List<int>();
+            for (int i = 0; i < controls.Count; i++)
+            {
+                var mark = controls[i];
+                if (i == slotAt || mark.Name.StartsWith("trade-item", StringComparison.Ordinal)) continue;
+
+                var mb = mark.Bounds;
+                int col = (int)MathF.Floor((mb.X + mb.Width / 2 - area.X) / cellW), row = (int)MathF.Floor((mb.Y + mb.Height / 2 - area.Y) / oldH);
+                if (!cellAt.TryGetValue((col, row), out var cell) || mb.Width > (cell.W + 1) * cellW || mb.Height > (cell.H + 1) * oldH) continue;
+
+                int cellIndex = Read<int>(s_index, cell.Item);
+                if (!plan.Places.TryGetValue(cellIndex, out var spot))
+                {
+                    dropped.Add(i);
+                    continue;
+                }
+
+                var was = new UiRect(area.X + Read<int>(s_x, cell.Item) * cellW, area.Y + Read<int>(s_y, cell.Item) * oldH, cell.W * cellW, cell.H * oldH);
+                var now = new UiRect(area.X + spot.X * cellW, area.Y + spot.Y * cellH, cell.W * cellW, cell.H * cellH);
+                controls[i] = mark with
+                {
+                    Bounds = new(now.X + (mb.X - was.X) * now.Width / was.Width, now.Y + (mb.Y - was.Y) * now.Height / was.Height,
+                        mb.Width * now.Width / was.Width, mb.Height * now.Height / was.Height),
+                };
+            }
+
+            for (int k = dropped.Count - 1; k >= 0; k--) controls.RemoveAt(dropped[k]);
 
             foreach (var item in Items(plan.Trade))
             {
